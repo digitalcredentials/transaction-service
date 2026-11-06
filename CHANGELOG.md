@@ -422,6 +422,12 @@ accept, which a generated fixture carries in full. See
   deliberate-corruption arm), and `trustedIssuers` / `trustedRegistries`
   (verification controls that reach no emitted byte).
 
+## 0.4.0 - 2025-08-04
+
+### Added
+
+- added deleteWhenCollected option to delete exchange on collection
+
 ## 0.3.0 - 2024-11-25
 
 ### Changed

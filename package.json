@@ -1,7 +1,7 @@
 {
   "name": "@digitalcredentials/transaction-service",
   "description": "A hono app for managing DID Auth and VC-API exchanges.",
-  "version": "0.3.1",
+  "version": "0.5.0",
   "type": "module",
   "scripts": {
     "build": "tsc && pnpm build:ui",
