@@ -1,11 +1,32 @@
 # Transaction Service Changelog
 
-## Unreleased
+## 0.5.0 - 2026-11-05
+
+This release brings the development since 0.3.0 into this repository. The service is rewritten in
+TypeScript on Hono, and serves the VC-API `claim`, `didAuth` and `verify` workflows, OpenID for
+Verifiable Credential Issuance 1.0 and OpenID for Verifiable Presentations 1.0. It adds protocol
+profiles, the exchange journal and verifier-core 2.0.
 
 This release puts a **named protocol surface** on the VC-API exchange service
 and adds two OpenID protocol bindings on top of it, together with the durable
 record and the developer tooling needed to work with wallets that implement
 those protocols differently.
+
+### Configuration now required
+
+The service refuses to start without these, and lists every missing or invalid setting at once:
+
+- `EXCHANGE_JWT_SECRET`: a secret of at least 32 bytes, the same on every replica. There is no
+  longer a per-process random fallback.
+- `EXCHANGE_STORE`: `memory`, `file` (with `PERSIST_TO_FILE`) or `redis` (with `REDIS_URI`). There
+  is no longer a silent in-memory fallback.
+
+### Collection and CI
+
+- Exchanges are single-use: once an exchange is complete, a second collection is refused. This
+  replaces 0.4.0's `deleteWhenCollected` option.
+- CI runs the tests with coverage by default; image publishing and the Coveralls upload are switched
+  on by repository variables (see the README).
 
 ### Protocol profiles
 

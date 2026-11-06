@@ -61,6 +61,16 @@ declare global {
        * `docs/adr/2026-08-11-exchange-journal-durable-record.md`.
        */
       exchangeJournalPath?: string
+      /**
+       * Raw `EXCHANGE_STORE`: `memory`, `file` or `redis` once
+       * `assertRequiredConfig` has passed. No default — see `src/config.ts`.
+       */
+      exchangeStore?: string
+      /**
+       * Raw `EXCHANGE_JWT_SECRET`, the HS256 secret for exchange-participation
+       * tokens. No default and no random fallback — see `src/config.ts`.
+       */
+      exchangeJwtSecret?: string
       keyvFilePath?: string
       redisUri?: string
       keyvWriteDelayMs: number

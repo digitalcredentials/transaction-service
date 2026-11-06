@@ -3,7 +3,7 @@
  */
 import { HTTPException } from 'hono/http-exception'
 import Keyv from 'keyv'
-import { createKeyvStore } from './keyv-store.js'
+import { createExchangeKeyvStore } from './keyv-store.js'
 import { journalExchangeEvent } from './journal/index.js'
 
 let keyv: Keyv<App.ExchangeDetailBase>
@@ -46,7 +46,7 @@ const journalIfTerminal = (exchange: App.ExchangeDetailBase): void => {
  */
 export const initializeTransactionManager = () => {
   if (!keyv) {
-    keyv = createKeyvStore<App.ExchangeDetailBase>('exchange')
+    keyv = createExchangeKeyvStore<App.ExchangeDetailBase>('exchange')
   }
 }
 initializeTransactionManager()

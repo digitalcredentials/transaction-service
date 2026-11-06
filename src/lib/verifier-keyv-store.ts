@@ -1,10 +1,14 @@
 /**
  * Shared Keyv + {@link CachedHttpGetService} for verifier-core (`verifyPresentation` / registry).
+ *
+ * Always in-process, whatever `EXCHANGE_STORE` says. This is a cache of fetched
+ * documents, not state: sharing it across processes would only raise the hit
+ * rate, and {@link CachedHttpGetService} already bounds staleness by honouring
+ * `Cache-Control: max-age` (five minutes when absent).
  */
 import type { CacheService } from '@digitalcredentials/verifier-core'
 import type { HttpGetService } from '@digitalcredentials/verifier-core'
 import Keyv from 'keyv'
-import { createKeyvStore } from '../keyv-store.js'
 import { CachedHttpGetService } from './cached-http-get-service.js'
 import { KeyvCacheService } from './keyv-cache-service.js'
 
@@ -13,7 +17,7 @@ let memo: { httpGetService: HttpGetService; cacheService: CacheService } | undef
 
 export function getVerifierKeyv(): Keyv {
   if (!verifierKeyv) {
-    verifierKeyv = createKeyvStore('verifier')
+    verifierKeyv = new Keyv({ namespace: 'verifier' })
   }
   return verifierKeyv
 }

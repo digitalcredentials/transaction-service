@@ -1,50 +1,71 @@
 /**
- * Shared Keyv store factory — creates a Keyv instance with the appropriate
- * backend (Redis / file / in-memory) based on app config.
- *
- * Used by both the exchange transaction manager and the registry cache so
- * backend selection logic is not duplicated.
+ * Exchange Keyv store factory — creates the Keyv instance that holds live
+ * exchanges, on the backend named by `EXCHANGE_STORE`.
  */
 import KeyvRedis from '@keyv/redis'
 import Keyv from 'keyv'
 import { KeyvFile } from 'keyv-file'
-import { getConfig } from './config.js'
+import { EXCHANGE_STORE_KINDS, getConfig } from './config.js'
 
 /**
- * Create a Keyv store with the configured backend.
+ * Create the exchange Keyv store on the configured backend.
  *
- * @param namespace - Redis/file namespace to isolate keys (e.g. `'exchange'`, `'registry'`)
+ * ⚠️ Never falls back to memory. A missing or unknown `EXCHANGE_STORE`, or a
+ * chosen backend without its own setting, throws: an in-memory store chosen by
+ * accident loses exchanges across replicas and restarts without any error.
+ *
+ * @param namespace - Redis/file namespace to isolate keys (e.g. `'exchange'`)
  */
-export const createKeyvStore = <T>(namespace: string): Keyv<T> => {
+export const createExchangeKeyvStore = <T>(namespace: string): Keyv<T> => {
   const config = getConfig()
 
-  if (config.keyvFilePath) {
-    return new Keyv<T>({
-      store: new KeyvFile({
-        filename: config.keyvFilePath,
-        expiredCheckDelay: config.keyvExpiredCheckDelayMs,
-        writeDelay: config.keyvWriteDelayMs,
-        serialize: JSON.stringify,
-        deserialize: (val: string | Buffer<ArrayBufferLike>) =>
-          JSON.parse(val.toString())
-      }),
-      namespace
-    })
-  }
+  switch (config.exchangeStore) {
+    case 'memory':
+      return new Keyv<T>({ namespace })
 
-  if (config.redisUri) {
-    console.log(`Using redis backend for Keyv (${namespace}): ${config.redisUri}`)
-    const hasPort = config.redisUri.includes('6379')
-    return new Keyv<T>(
-      new KeyvRedis(
-        {
-          url: hasPort ? config.redisUri : `rediss://${config.redisUri}:6379`,
-          socket: { tls: !hasPort }
-        },
-        { namespace }
+    case 'file': {
+      if (!config.keyvFilePath) {
+        throw new Error('EXCHANGE_STORE=file needs PERSIST_TO_FILE.')
+      }
+      return new Keyv<T>({
+        store: new KeyvFile({
+          filename: config.keyvFilePath,
+          expiredCheckDelay: config.keyvExpiredCheckDelayMs,
+          writeDelay: config.keyvWriteDelayMs,
+          serialize: JSON.stringify,
+          deserialize: (val: string | Buffer<ArrayBufferLike>) =>
+            JSON.parse(val.toString())
+        }),
+        namespace
+      })
+    }
+
+    case 'redis': {
+      if (!config.redisUri) {
+        throw new Error('EXCHANGE_STORE=redis needs REDIS_URI.')
+      }
+      console.log(
+        `Using redis backend for Keyv (${namespace}): ${config.redisUri}`
       )
-    )
-  }
+      const hasPort = config.redisUri.includes('6379')
+      return new Keyv<T>(
+        new KeyvRedis(
+          {
+            url: hasPort ? config.redisUri : `rediss://${config.redisUri}:6379`,
+            socket: { tls: !hasPort }
+          },
+          { namespace }
+        )
+      )
+    }
 
-  return new Keyv<T>({ namespace })
+    default:
+      throw new Error(
+        `EXCHANGE_STORE is ${
+          config.exchangeStore === undefined
+            ? 'not set'
+            : JSON.stringify(config.exchangeStore)
+        }. Accepted values: ${EXCHANGE_STORE_KINDS.join(', ')}.`
+      )
+  }
 }

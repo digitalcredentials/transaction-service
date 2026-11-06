@@ -299,7 +299,30 @@ const parseConfig = (): App.Config => {
      */
     exchangeJournalPath: process.env.EXCHANGE_JOURNAL_PATH || undefined,
 
-    // Keyv backend configuration
+    /**
+     * Which Keyv backend holds live exchanges: `memory`, `file` or `redis`,
+     * from `EXCHANGE_STORE`. Checked by {@link assertRequiredConfig}.
+     *
+     * ⚠️ No default. An in-memory store is invisible to every other process, so
+     * behind more than one replica (or across a restart) an exchange created
+     * on one is a 404 on the next — a failure that shows up only under load and
+     * never in a single-process test. A deployment has to say which store it
+     * means. An empty value reads as unset.
+     */
+    exchangeStore: process.env.EXCHANGE_STORE || undefined,
+
+    /**
+     * HS256 secret for exchange-participation tokens, from
+     * `EXCHANGE_JWT_SECRET`. Checked by {@link assertRequiredConfig}.
+     *
+     * ⚠️ No default and no random fallback. A per-process random secret means
+     * a token minted by one replica (or before a restart) fails verification
+     * on the next, which looks like a wallet bug rather than a configuration
+     * one. An empty value reads as unset.
+     */
+    exchangeJwtSecret: process.env.EXCHANGE_JWT_SECRET || undefined,
+
+    // Keyv backend settings; which ones apply depends on `exchangeStore`.
     keyvFilePath: process.env.PERSIST_TO_FILE,
     redisUri: process.env.REDIS_URI ?? undefined,
     keyvWriteDelayMs: parseInt(process.env.KEYV_WRITE_DELAY ?? '0') || 100, // 100ms
@@ -387,6 +410,75 @@ const parseConfig = (): App.Config => {
   }
 
   return Object.freeze(config)
+}
+
+export type ExchangeStoreKind = 'memory' | 'file' | 'redis'
+
+export const EXCHANGE_STORE_KINDS: readonly ExchangeStoreKind[] = [
+  'memory',
+  'file',
+  'redis'
+]
+
+export const isExchangeStoreKind = (
+  value: string | undefined
+): value is ExchangeStoreKind =>
+  EXCHANGE_STORE_KINDS.includes(value as ExchangeStoreKind)
+
+/** HS256 wants a key at least as long as its 256-bit output. */
+export const MIN_EXCHANGE_JWT_SECRET_BYTES = 32
+
+/**
+ * Refuse to start on a configuration that would otherwise fall back silently.
+ *
+ * Kept out of {@link getConfig} so that code which only reads config (tests,
+ * the CLI) does not need a full deployment configuration; `server.ts` calls it
+ * before anything is served.
+ *
+ * Throws one Error listing every problem, so a deployer fixes them in one pass
+ * rather than one restart per missing variable.
+ */
+export const assertRequiredConfig = (
+  config: App.Config = getConfig()
+): void => {
+  const problems: string[] = []
+
+  if (!config.exchangeJwtSecret) {
+    problems.push(
+      `EXCHANGE_JWT_SECRET is not set. Set it to a random secret of at least ` +
+        `${MIN_EXCHANGE_JWT_SECRET_BYTES} bytes, the same on every replica.`
+    )
+  } else {
+    const bytes = Buffer.byteLength(config.exchangeJwtSecret, 'utf8')
+    if (bytes < MIN_EXCHANGE_JWT_SECRET_BYTES) {
+      problems.push(
+        `EXCHANGE_JWT_SECRET is ${bytes} bytes; it must be at least ` +
+          `${MIN_EXCHANGE_JWT_SECRET_BYTES} bytes.`
+      )
+    }
+  }
+
+  const accepted = EXCHANGE_STORE_KINDS.join(', ')
+  if (!config.exchangeStore) {
+    problems.push(`EXCHANGE_STORE is not set. Accepted values: ${accepted}.`)
+  } else if (!isExchangeStoreKind(config.exchangeStore)) {
+    problems.push(
+      `EXCHANGE_STORE is ${JSON.stringify(config.exchangeStore)}. ` +
+        `Accepted values: ${accepted}.`
+    )
+  } else if (config.exchangeStore === 'file' && !config.keyvFilePath) {
+    problems.push(
+      `EXCHANGE_STORE=file needs PERSIST_TO_FILE (the path of the store file).`
+    )
+  } else if (config.exchangeStore === 'redis' && !config.redisUri) {
+    problems.push(`EXCHANGE_STORE=redis needs REDIS_URI.`)
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Refusing to start: invalid configuration.\n- ${problems.join('\n- ')}`
+    )
+  }
 }
 
 export const getConfig = () => {

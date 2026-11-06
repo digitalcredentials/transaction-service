@@ -1,7 +1,7 @@
 # Transaction Manager Service _(@digitalcredentials/transaction-manager-service)_
 
 [![Build
-status](https://img.shields.io/github/actions/workflow/status/digitalcredentials/transaction-service/main.yml?branch=main)](https://github.com/digitalcredentials/transaction-service/actions?query=workflow%3A%22Node.js+CI%22)
+status](https://img.shields.io/github/actions/workflow/status/digitalcredentials/transaction-service/main.yml?branch=main)](https://github.com/digitalcredentials/transaction-service/actions/workflows/main.yml)
 [![Coverage
 Status](https://coveralls.io/repos/github/digitalcredentials/transaction-service/badge.svg?branch=main)](https://coveralls.io/github/digitalcredentials/transaction-service?branch=main)
 
@@ -10,8 +10,8 @@ Status](https://coveralls.io/repos/github/digitalcredentials/transaction-service
 
 **IMPORTANT NOTE ABOUT VERSIONING**: If you are using a Docker Hub image of this repository, make
 sure you are reading the version of this README that corresponds to your Docker Hub version. If,
-for example, you are using the image `digitalcredentials/transaction-service:0.1.0` then you'll
-want to use the corresponding tagged repo: [https://github.com/digitalcredentials/transaction-service/tree/v0.1.0](https://github.com/digitalcredentials/transaction-service/tree/v0.1.0). If you are new here, then just read on...
+for example, you are using the image `digitalcredentials/transaction-service:0.5.0` then you'll
+want to use the corresponding tagged repo: [https://github.com/digitalcredentials/transaction-service/tree/v0.5.0](https://github.com/digitalcredentials/transaction-service/tree/v0.5.0). If you are new here, then just read on...
 
 ## Table of Contents
 
@@ -23,6 +23,8 @@ want to use the corresponding tagged repo: [https://github.com/digitalcredential
 - [Health Check](#health-check)
 - [Environment Variables](#environment-variables)
 - [Versioning](#versioning)
+- [Development](#development)
+- [Continuous integration and publishing](#continuous-integration-and-publishing)
 - [Contribute](#contribute)
 - [License](#license)
 
@@ -39,7 +41,7 @@ This is a web app with an HTTP API served using the Hono framework that:
   signatures
 - generates a multi-protocol query including DCC deep link and [CHAPI](https://chapi.io) wallet
   queries
-- processes VC-API requests for basic credential issuance workflow.
+- processes VC-API requests for the `claim` (issuance), `didAuth` and `verify` workflows.
 
 One way of using this is behind the [DCC Workflow
 Coordinator](https://github.com/digitalcredentials/workflow-coordinator), which serves as a proxy
@@ -47,8 +49,9 @@ and passes the DID authentication portion of the exchanges to this service to ha
 DIDAuth exchange prior to issuing a credential.
 
 This package can also be used directly as a VC-API server, offering exchanges that result in the
-issuance of credentials. It will support additional protocols in the future, such as OpenID for
-Verifiable Credential Issuance (OIDC4VCI).
+issuance of credentials. It also speaks [OpenID for Verifiable Credential Issuance
+1.0](#oid4vci-10-pre-authorized-code-flow) for `claim` exchanges and [OpenID for Verifiable
+Presentations 1.0](#oid4vp-10-verifier-binding) for `verify` exchanges.
 
 Especially meant to be used as a service within a Docker compose network, initialized by the
 coordinator from within the Docker compose network, and then called externally by a wallet like the
@@ -320,9 +323,9 @@ applies to every verify exchange whichever pass settles it.
 
 ### Sync vs async split
 
-| Phase | Where it runs                                                                                      | What it covers                                                                                                |
-| ----- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Sync  | The HTTP request handler                                                                           | Default verifier-core suites: presentation proof, credential proof, registry membership, status list, schema. |
+| Phase | Where it runs                                                                                      | What it covers                                                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Sync  | The HTTP request handler                                                                           | Default verifier-core suites: presentation proof, credential proof, registry membership, status list, schema.         |
 | Async | A FIFO worker draining `enqueueVerifyTask` (one drainer per process, scheduled via `setImmediate`) | Default suites plus the Open Badges suite (`openBadgesSuite`) per OB-recognized credential; replaces its sync result. |
 
 A successful POST returns `200 OK` once the sync pass commits — even
@@ -384,10 +387,10 @@ existing TTL.
 
 A verify exchange may set, at creation:
 
-| Variable               | Meaning                                                                                                                                                                                  |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trustedIssuers`       | An allowlist of issuer ids.                                                                                                                                                              |
-| `trustedRegistries`    | Names of the registries to consult (else `DEFAULT_TRUSTED_REGISTRIES`). It only chooses who is asked; it never changes the outcome.                                                       |
+| Variable               | Meaning                                                                                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `trustedIssuers`       | An allowlist of issuer ids.                                                                                                                                                                |
+| `trustedRegistries`    | Names of the registries to consult (else `DEFAULT_TRUSTED_REGISTRIES`). It only chooses who is asked; it never changes the outcome.                                                        |
 | `requireTrustedIssuer` | Default `false`. When `true`, an issuer that is neither on the allowlist nor listed by a consulted registry makes the exchange `invalid` — even when some registries could not be checked. |
 
 ⚠️ Without `requireTrustedIssuer`, an untrusted issuer is a **warning**: it is
@@ -583,24 +586,61 @@ that shape is good enough for what it is about to do.
 ## Environment Variables
 
 There is a sample .env file provided called .env.example to help you get started with your own .env
-file. The supported fields:
+file.
 
-| Key                        | Description                                                                                                                                                                                                                  | Default               | Required |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | -------- |
-| `PORT`                     | HTTP port on which to run the express app                                                                                                                                                                                    | 4004                  | no       |
-| `DEFAULT_EXCHANGE_HOST`    | Default exchange host to use when constructing the exchange endpoints                                                                                                                                                        | http://localhost:4004 | no       |
-| `EXCHANGE_TTL`             | Time to live for exchanges in seconds                                                                                                                                                                                        | 600 (10 minutes)      | no       |
-| `EXCHANGE_JOURNAL_PATH`    | File path for the append-only exchange journal (JSONL). Unset disables it entirely — see [Exchange journal](#exchange-journal). A debugging tool — it has no rotation or TTL, so it would overload a production environment. | none (no-op)          | no       |
-| `STATUS_SERVICE`           | URL for the status service. Set to empty string to disable                                                                                                                                                                   | http://localhost:4008 | no       |
-| `STATUS_SERVICE_TOKEN`     | Bearer token for the status service, which authenticates every write                                                                                                                                                         | none                  | no       |
-| `SIGNING_SERVICE`          | URL for the signing service                                                                                                                                                                                                  | http://localhost:4006 | no       |
-| `DEFAULT_WORKFLOW`         | Default workflow type to use                                                                                                                                                                                                 | didAuth               | no       |
-| `DEFAULT_TENANT_NAME`      | Default tenant name when no tenants are configured                                                                                                                                                                           | default               | no       |
-| `PERSIST_TO_FILE`          | Full local file path to a Keyv data storage file. Priority over `REDIS_URI`                                                                                                                                                  | no                    | no       |
-| `REDIS_URI`                | Redis URI for storing exchange data. Use this or `PERSIST_TO_FILE`                                                                                                                                                           | no                    | no       |
-| `KEYV_WRITE_DELAY`         | Delay in milliseconds between writing to keyv and checking for expiration                                                                                                                                                    | 100                   | no       |
-| `KEYV_EXPIRED_CHECK_DELAY` | Delay in milliseconds between checking for expired exchanges                                                                                                                                                                 | 14400000 (4 hours)    | no       |
-| `DEFAULT_PROTOCOL_PROFILE` | Protocol profile served when neither the exchange nor its tenant names one — see [Protocol profiles](./docs/protocol-profiles.md). Unset means no layer names one, and resolution throws rather than guessing                | none                  | no       |
+Two settings are required, and the service **refuses to start** without them rather than fall back
+to a default that only works for a single process:
+
+- `EXCHANGE_JWT_SECRET` signs the `exchange_token` cookie that the interaction page gives the
+  browser, so the page can read and act on its own exchange. It must be the same on every replica,
+  or a token minted by one is rejected by the next. Generate one with `openssl rand -hex 32`.
+- `EXCHANGE_STORE` chooses where live exchanges are kept: `memory`, `file` or `redis`. `memory` is
+  visible to one process only, so use it for tests and single-process local runs; use `redis` (or
+  `file` on a single host) anywhere an exchange may be read by a different process or after a
+  restart.
+
+An empty value counts as unset. With a setting missing or invalid, the service exits on startup and
+lists every problem at once, for example:
+
+```text
+Refusing to start: invalid configuration.
+- EXCHANGE_JWT_SECRET is not set. Set it to a random secret of at least 32 bytes, the same on every replica.
+- EXCHANGE_STORE is not set. Accepted values: memory, file, redis.
+```
+
+For example, to run the published image against Redis:
+
+```sh
+docker run -p 4004:4004 \
+  -e EXCHANGE_JWT_SECRET="$(openssl rand -hex 32)" \
+  -e EXCHANGE_STORE=redis \
+  -e REDIS_URI=redis://redis:6379 \
+  digitalcredentials/transaction-service:0.5.0
+```
+
+In a real deployment, keep the secret fixed (from a secret store or an env file) rather than
+generating it at each start, since a restart with a new secret invalidates every token in flight.
+
+The supported fields:
+
+| Key                        | Description                                                                                                                                                                                                                  | Default               | Required                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | --------------------------- |
+| `EXCHANGE_JWT_SECRET`      | Secret that signs the `exchange_token` cookie (HS256). At least 32 bytes, the same on every replica. Generate with `openssl rand -hex 32`                                                                                    | none                  | **yes**                     |
+| `EXCHANGE_STORE`           | Where live exchanges are kept: `memory`, `file` or `redis`. `memory` is for tests and single-process local runs only                                                                                                         | none                  | **yes**                     |
+| `PORT`                     | HTTP port on which to run the Hono app                                                                                                                                                                                       | 4004                  | no                          |
+| `DEFAULT_EXCHANGE_HOST`    | Default exchange host to use when constructing the exchange endpoints                                                                                                                                                        | http://localhost:4004 | no                          |
+| `EXCHANGE_TTL`             | Time to live for exchanges in seconds                                                                                                                                                                                        | 600 (10 minutes)      | no                          |
+| `EXCHANGE_JOURNAL_PATH`    | File path for the append-only exchange journal (JSONL). Unset disables it entirely — see [Exchange journal](#exchange-journal). A debugging tool — it has no rotation or TTL, so it would overload a production environment. | none (no-op)          | no                          |
+| `STATUS_SERVICE`           | URL for the status service. Set to empty string to disable                                                                                                                                                                   | http://localhost:4008 | no                          |
+| `STATUS_SERVICE_TOKEN`     | Bearer token for the status service, which authenticates every write                                                                                                                                                         | none                  | no                          |
+| `SIGNING_SERVICE`          | URL for the signing service                                                                                                                                                                                                  | http://localhost:4006 | no                          |
+| `DEFAULT_WORKFLOW`         | Default workflow type to use                                                                                                                                                                                                 | didAuth               | no                          |
+| `DEFAULT_TENANT_NAME`      | Default tenant name when no tenants are configured                                                                                                                                                                           | default               | no                          |
+| `PERSIST_TO_FILE`          | Full local file path to the Keyv store file                                                                                                                                                                                  | none                  | when `EXCHANGE_STORE=file`  |
+| `REDIS_URI`                | Redis URI for the exchange store                                                                                                                                                                                             | none                  | when `EXCHANGE_STORE=redis` |
+| `KEYV_WRITE_DELAY`         | Delay in milliseconds between writing to keyv and checking for expiration                                                                                                                                                    | 100                   | no                          |
+| `KEYV_EXPIRED_CHECK_DELAY` | Delay in milliseconds between checking for expired exchanges                                                                                                                                                                 | 14400000 (4 hours)    | no                          |
+| `DEFAULT_PROTOCOL_PROFILE` | Protocol profile served when neither the exchange nor its tenant names one — see [Protocol profiles](./docs/protocol-profiles.md). Unset means no layer names one, and resolution throws rather than guessing                | none                  | no                          |
 
 ### Tenant Configuration
 
@@ -665,30 +705,70 @@ by the coordinators, as well as for the coordinators themselves, to Docker Hub s
 have to build them locally yourself from the GitHub repositories.
 
 The images on Docker Hub will of course at times be updated to add new functionality and fix bugs.
-Rather than overwrite the default (`latest`) version on Docker Hub for each update, we've adopted
-the [Semantic Versioning Guidelines](https://semver.org) with our docker image tags.
-
-We DO NOT provide a `latest` tag so you must provide a tag name (i.e, the version number) for the
-images in your docker compose file.
+Image tags follow the [Semantic Versioning Guidelines](https://semver.org) and the `version` in
+`package.json`. Each publish also pushes the short commit SHA and `latest`, but `latest` moves with
+every change to `main`, so pin a version number in your docker compose file.
 
 To ensure you've got compatible versions of the services and the coordinator, the `major` number for
-each should match. At the time of writing, the versions for each are at 0.1.0, and the `major`
-number (the leftmost number) agrees across all three.
+each should match.
 
 If you do ever want to work from the source code in the repository and build your own images, we've
 tagged the commits in GitHub that were used to build the corresponding Docker image. So a GitHub tag
-of v0.1.0 corresponds to a docker image tag of 0.1.0
+of v0.5.0 corresponds to a docker image tag of 0.5.0
 
 ## Development
 
-Requires Node.js 24 (see `.nvmrc`). To install locally (for development):
+Requires Node.js 24 (see `.nvmrc`) and [pnpm](https://pnpm.io), whose version is pinned in
+`package.json` (`corepack enable` picks it up). To install locally (for development):
 
+```sh
+git clone https://github.com/digitalcredentials/transaction-service.git
+cd transaction-service
+corepack enable
+pnpm install
+cp .env.example .env
+# set EXCHANGE_JWT_SECRET in .env, e.g. to the output of: openssl rand -hex 32
+pnpm dev
 ```
-git clone https://github.com/digitalcredentials/transaction-manager-service.git
-cd transaction-manager-service
-npm install
-npm run dev
-```
+
+`pnpm dev` reads `.env` and then `dev-defaults.env`, which sets `EXCHANGE_STORE=memory`; a value in
+`.env` or the shell wins. There is no default secret, so `EXCHANGE_JWT_SECRET` must be in `.env`.
+`pnpm dev-noenv` reads no `.env` (only `dev-defaults.env`), so the secret must come from the shell.
+`pnpm start` runs the built server and has no development defaults at all.
+
+| Command         | What it does                                                                       |
+| --------------- | ---------------------------------------------------------------------------------- |
+| `pnpm validate` | Lint, type-check and build (including the UI), then run the tests; run before a PR |
+| `pnpm test`     | Run the tests once                                                                 |
+| `pnpm coverage` | Run the tests with coverage; writes a summary and `coverage/lcov.info`             |
+| `pnpm build`    | Compile to `dist/` and build the interaction UI                                    |
+
+## Continuous integration and publishing
+
+The `CI` workflow (`.github/workflows/main.yml`) runs on every push and pull request. With no
+repository variables set, it only builds the service and runs the tests with coverage. Everything
+else is opt-in, so a fresh copy of the repository gets a green build without credentials, and an
+organisation that publishes its own images switches publishing on with repository variables and
+secrets:
+
+| Name                     | Kind     | Purpose                                                                            |
+| ------------------------ | -------- | ---------------------------------------------------------------------------------- |
+| `COVERALLS_UPLOAD`       | variable | `true` uploads `coverage/lcov.info` to Coveralls                                   |
+| `DOCKER_IMAGES`          | variable | Newline-separated image names. When set, pushes to `main` build and push the image |
+| `DOCKER_REGISTRY`        | variable | Registry to log in to; empty means Docker Hub                                      |
+| `DOCKER_USERNAME`        | variable | Registry login user                                                                |
+| `DOCKER_PASSWORD`        | secret   | Registry login password or access token                                            |
+| `BUMP_DISPATCH_REPO`     | variable | `owner/repo` to notify after a publish. When set, the dispatch job runs            |
+| `BUMP_DISPATCH_WORKFLOW` | variable | Workflow file to run in that repository                                            |
+| `BUMP_DISPATCH_REF`      | variable | Ref to run it on; default `main`                                                   |
+| `BUMP_APP_ID`            | variable | GitHub App id used to mint the dispatch token                                      |
+| `BUMP_APP_PRIVATE_KEY`   | secret   | That GitHub App's private key                                                      |
+
+Images are published only on pushes to `main`, for `linux/amd64` and `linux/arm64`, tagged with the
+`package.json` version, the short commit SHA and `latest`. After a publish, the dispatch job runs
+`BUMP_DISPATCH_WORKFLOW` in `BUMP_DISPATCH_REPO` with two inputs, `service=transaction-service` and
+`image_ref=@<digest>` (the digest of the image just pushed), so a deployment repository can pin the
+new image.
 
 ## Contribute
 
