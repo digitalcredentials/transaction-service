@@ -53,6 +53,7 @@ types/
 
 # Optional npm cache directory
 .npm
+.pnpm-store
 
 # Optional eslint cache
 .eslintcache
@@ -75,6 +76,7 @@ types/
 # dotenv environment variables file
 .env
 .env.test
+test-fixtures/.env.testing
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
@@ -113,11 +115,15 @@ types/
 
 # Output
 dist
+storybook-static
 
 # MacOS
 .DS_Store
 
 # the keyv data store
-src/data
+.local/
 
 compose-test.yaml
+
+# developer notes and plans
+docs/plans/*
