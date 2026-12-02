@@ -1,6 +1,6 @@
 # Transaction Service Changelog
 
-## 0.5.0 - 2026-11-05
+## 0.5.0 - 2026-12-02
 
 This release brings the development since 0.3.0 into this repository. The service is rewritten in
 TypeScript on Hono, and serves the VC-API `claim`, `didAuth` and `verify` workflows, OpenID for
@@ -14,12 +14,16 @@ those protocols differently.
 
 ### Configuration now required
 
-The service refuses to start without these, and lists every missing or invalid setting at once:
-
 - `EXCHANGE_JWT_SECRET`: a secret of at least 32 bytes, the same on every replica. There is no
   longer a per-process random fallback.
 - `EXCHANGE_STORE`: `memory`, `file` (with `PERSIST_TO_FILE`) or `redis` (with `REDIS_URI`). There
   is no longer a silent in-memory fallback.
+
+Without them the service still starts, and logs every missing or invalid setting at once. The
+routes that need a setting answer `503` naming it, and `/health/ready` reports `exchange-jwt-secret`
+and `exchange-store` as dependencies. Nothing is served normally until they are set.
+
+The Redis connection log shows only the host, never the full `REDIS_URI`.
 
 ### Collection and CI
 

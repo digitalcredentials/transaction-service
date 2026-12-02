@@ -4,13 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 cd "$ROOT"
 
-echo "==> dcc-transaction-service: lint"
+echo "==> transaction-service: lint"
 pnpm lint
-echo "==> dcc-transaction-service: build"
+echo "==> transaction-service: build"
 pnpm build
-echo "==> dcc-transaction-service: build:ui"
+echo "==> transaction-service: build:ui"
 pnpm build:ui
-echo "==> dcc-transaction-service: test"
+echo "==> transaction-service: test"
 pnpm test
 
 echo "==> validate: OK"

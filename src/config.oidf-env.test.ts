@@ -4,11 +4,11 @@ import { parseOidfRegistriesFromEnv } from './config.js'
 describe('parseOidfRegistriesFromEnv', () => {
   it('parses trust anchor entity-configuration URL', () => {
     const env = {
-      REGISTRY_OIDF_SKY_TRUST_ANCHOR_EC: ' https://ta.example/ec.jwt '
+      REGISTRY_OIDF_EXAMPLE_TRUST_ANCHOR_EC: ' https://ta.example/ec.jwt '
     }
     expect(parseOidfRegistriesFromEnv(env)).toEqual({
-      OIDF_SKY: {
-        name: 'OIDF_SKY',
+      OIDF_EXAMPLE: {
+        name: 'OIDF_EXAMPLE',
         type: 'oidf',
         trustAnchorEC: 'https://ta.example/ec.jwt'
       }
@@ -16,7 +16,7 @@ describe('parseOidfRegistriesFromEnv', () => {
   })
 
   it('skips when value is whitespace only', () => {
-    const env = { REGISTRY_OIDF_SKY_TRUST_ANCHOR_EC: '   ' }
+    const env = { REGISTRY_OIDF_EXAMPLE_TRUST_ANCHOR_EC: '   ' }
     expect(parseOidfRegistriesFromEnv(env)).toEqual({})
   })
 })

@@ -559,10 +559,10 @@ direct SMTP sends. Gmail can apparently be configured to so so.
 it back. It mutates state, it is deliberately slow, and it is wired to a load balancer's target
 group. It is unchanged and must not be repurposed.
 
-`GET /health/ready` answers _can this service run an exchange right now_ — signing service
-reachable, status service reachable and tokened, tenants resolvable, journal writable if
-configured, and every `did:web` document this service publishes resolvable **and naming the
-identifier it is published under**. It touches nothing: no mint, no signature, no status
+`GET /health/ready` answers _can this service run an exchange right now_ — the
+[required settings](#environment-variables) valid, signing service reachable, status service
+reachable and tokened, tenants resolvable, journal writable if configured, and every `did:web`
+document this service publishes resolvable **and naming the identifier it is published under**. It touches nothing: no mint, no signature, no status
 allocation, so it is safe to poll mid-exchange.
 
 **It returns a per-dependency breakdown, never a bare boolean.** A fault in this service presents
@@ -588,8 +588,8 @@ that shape is good enough for what it is about to do.
 There is a sample .env file provided called .env.example to help you get started with your own .env
 file.
 
-Two settings are required, and the service **refuses to start** without them rather than fall back
-to a default that only works for a single process:
+Two settings are required. There is **no fallback** for either: no random secret and no in-memory
+store chosen on your behalf, because those only work for a single process.
 
 - `EXCHANGE_JWT_SECRET` signs the `exchange_token` cookie that the interaction page gives the
   browser, so the page can read and act on its own exchange. It must be the same on every replica,
@@ -599,14 +599,28 @@ to a default that only works for a single process:
   `file` on a single host) anywhere an exchange may be read by a different process or after a
   restart.
 
-An empty value counts as unset. With a setting missing or invalid, the service exits on startup and
-lists every problem at once, for example:
+An empty value counts as unset. With a setting missing or invalid, the service still starts, and
+logs every problem at once:
 
 ```text
-Refusing to start: invalid configuration.
+Configuration problems. The service is running, but routes that need these settings answer 503 until they are fixed:
 - EXCHANGE_JWT_SECRET is not set. Set it to a random secret of at least 32 bytes, the same on every replica.
 - EXCHANGE_STORE is not set. Accepted values: memory, file, redis.
 ```
+
+Until it is fixed, every request that needs the setting answers `503` naming it, and routes that
+need neither keep working:
+
+```json
+{
+  "code": 503,
+  "message": "This service is not fully configured. EXCHANGE_STORE is not set. Accepted values: memory, file, redis."
+}
+```
+
+[`GET /health/ready`](#get-healthready--readiness-which-is-a-different-question) reports each
+setting as its own dependency, `exchange-jwt-secret` and `exchange-store`, and answers `503` while
+either is `unready`. Neither the log, the `503` nor readiness ever shows the secret.
 
 For example, to run the published image against Redis:
 
@@ -678,17 +692,17 @@ a bare string.
 Health check may be configured to send emails or post to a webhook when the service is unhealthy.
 See [Health Check](#health-check) for more details.
 
-| Key                            | Description                                                                                 | Default                    | Required |
-| ------------------------------ | ------------------------------------------------------------------------------------------- | -------------------------- | -------- |
-| `HEALTH_CHECK_SMTP_HOST`       | SMTP host for unhealthy notification emails - see [Health Check](#health-check)             | no                         | no       |
-| `HEALTH_CHECK_SMTP_USER`       | SMTP user for unhealthy notification emails - see [Health Check](#health-check)             | no                         | no       |
-| `HEALTH_CHECK_SMTP_PASS`       | SMTP password for unhealthy notification emails - see [Health Check](#health-check)         | no                         | no       |
-| `HEALTH_CHECK_EMAIL_FROM`      | Name of email sender for unhealthy notifications emails - see [Health Check](#health-check) | no                         | no       |
-| `HEALTH_CHECK_EMAIL_RECIPIENT` | Recipient when unhealthy - see [Health Check](#health-check)                                | no                         | no       |
-| `HEALTH_CHECK_EMAIL_SUBJECT`   | Email subject when unhealthy - see [Health Check](#health-check)                            | no                         | no       |
-| `HEALTH_CHECK_WEB_HOOK`        | Posted to when unhealthy - see [Health Check](#health-check)                                | no                         | no       |
-| `HEALTH_CHECK_SERVICE_URL`     | Local URL for this service - see [Health Check](#health-check)                              | http://SIGNER:4004/healthz | no       |
-| `HEALTH_CHECK_SERVICE_NAME`    | Service name to use in error messages - see [Health Check](#health-check)                   | SIGNING-SERVICE            | no       |
+| Key                            | Description                                                                                 | Default | Required |
+| ------------------------------ | ------------------------------------------------------------------------------------------- | ------- | -------- |
+| `HEALTH_CHECK_SMTP_HOST`       | SMTP host for unhealthy notification emails - see [Health Check](#health-check)             | no      | no       |
+| `HEALTH_CHECK_SMTP_USER`       | SMTP user for unhealthy notification emails - see [Health Check](#health-check)             | no      | no       |
+| `HEALTH_CHECK_SMTP_PASS`       | SMTP password for unhealthy notification emails - see [Health Check](#health-check)         | no      | no       |
+| `HEALTH_CHECK_EMAIL_FROM`      | Name of email sender for unhealthy notifications emails - see [Health Check](#health-check) | no      | no       |
+| `HEALTH_CHECK_EMAIL_RECIPIENT` | Recipient when unhealthy - see [Health Check](#health-check)                                | no      | no       |
+| `HEALTH_CHECK_EMAIL_SUBJECT`   | Email subject when unhealthy - see [Health Check](#health-check)                            | no      | no       |
+| `HEALTH_CHECK_WEB_HOOK`        | Posted to when unhealthy - see [Health Check](#health-check)                                | no      | no       |
+| `HEALTH_CHECK_SERVICE_URL`     | Local URL for this service - see [Health Check](#health-check)                              | none    | no       |
+| `HEALTH_CHECK_SERVICE_NAME`    | Service name to use in error messages - see [Health Check](#health-check)                   | none    | no       |
 
 ## Versioning
 
