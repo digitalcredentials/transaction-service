@@ -42,6 +42,11 @@ import { constants as fsConstants } from 'node:fs'
 import { access, appendFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import {
+  findConfigProblems,
+  REQUIRED_SETTINGS,
+  type RequiredSetting
+} from '../config.js'
+import {
   didWebDocumentRoutes,
   fetchDidWebDocument,
   signingServiceDidDocumentUrl,
@@ -159,6 +164,35 @@ const describe = (error: unknown): string => {
     return error.code ? `${error.code} (no response)` : error.message
   }
   return error instanceof Error ? error.message : String(error)
+}
+
+const REQUIRED_SETTING_DEPENDENCY_NAMES: Record<RequiredSetting, string> = {
+  EXCHANGE_JWT_SECRET: 'exchange-jwt-secret',
+  EXCHANGE_STORE: 'exchange-store'
+}
+
+/**
+ * One dependency per required setting — settings-only, like
+ * `status-service-token`, with no `target`.
+ *
+ * The service starts without these, so readiness is where a deployer sees
+ * that it cannot run an exchange yet. `detail` is the problem as
+ * `findConfigProblems` words it; it never contains a secret.
+ */
+const requiredSettingDependencies = (
+  config: App.Config
+): ReadinessDependency[] => {
+  const problems = findConfigProblems(config)
+  return REQUIRED_SETTINGS.map((setting) => {
+    const messages = problems
+      .filter((problem) => problem.setting === setting)
+      .map((problem) => problem.message)
+    return {
+      name: REQUIRED_SETTING_DEPENDENCY_NAMES[setting],
+      status: messages.length > 0 ? 'unready' : 'ok',
+      detail: messages.length > 0 ? messages.join(' ') : `${setting} is set.`
+    }
+  })
 }
 
 const signingServiceDependency = async (
@@ -361,6 +395,7 @@ export const checkReadiness = async (
   ])
 
   const dependencies: ReadinessDependency[] = [
+    ...requiredSettingDependencies(config),
     signing,
     ...status,
     tenantsDependency(config),

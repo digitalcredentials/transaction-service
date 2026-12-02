@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { HTTPException } from 'hono/http-exception'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import * as config from './config.js'
 import { newVerifyTask } from './lib/verify-task/index.js'
 import { createMockExchange } from './test-fixtures/testData.js'
 import {
   clearKeyv,
+  getExchangeData,
   initializeTransactionManager,
   saveExchange,
   saveExchangeWithCAS
@@ -18,6 +21,50 @@ const withTask = (
 ): App.ExchangeDetailVerify => ({
   ...exchange,
   variables: { ...exchange.variables, verifyTask: task }
+})
+
+/**
+ * The store is built on first use, so a bad `EXCHANGE_STORE` is a 503 on the
+ * request that needs it rather than a crash when the module loads.
+ */
+describe('exchange store on first use', () => {
+  beforeEach(() => {
+    clearKeyv()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    clearKeyv()
+  })
+
+  const useExchangeStore = (exchangeStore: string | undefined) => {
+    const current = config.getConfig()
+    vi.spyOn(config, 'getConfig').mockImplementation(() => ({
+      ...current,
+      exchangeStore
+    }))
+  }
+
+  test('answers 503 naming EXCHANGE_STORE when it is unset', async () => {
+    useExchangeStore(undefined)
+    await expect(saveExchange(mkVerifyExchange())).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining('EXCHANGE_STORE is not set.')
+    })
+  })
+
+  test('does not cache the failure: the next use after a fix works', async () => {
+    useExchangeStore('postgres')
+    await expect(saveExchange(mkVerifyExchange())).rejects.toBeInstanceOf(
+      HTTPException
+    )
+    vi.restoreAllMocks()
+    useExchangeStore('memory')
+    const exchange = mkVerifyExchange()
+    await saveExchange(exchange)
+    expect(
+      await getExchangeData(exchange.exchangeId, exchange.workflowId)
+    ).toMatchObject({ exchangeId: exchange.exchangeId })
+  })
 })
 
 /**

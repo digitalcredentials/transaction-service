@@ -62,8 +62,9 @@ declare global {
        */
       exchangeJournalPath?: string
       /**
-       * Raw `EXCHANGE_STORE`: `memory`, `file` or `redis` once
-       * `assertRequiredConfig` has passed. No default — see `src/config.ts`.
+       * Raw `EXCHANGE_STORE`: `memory`, `file` or `redis` when
+       * `findConfigProblems` reports nothing for it. No default — see
+       * `src/config.ts`.
        */
       exchangeStore?: string
       /**

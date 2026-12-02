@@ -18,6 +18,8 @@ const DID = 'did:web:example.com:ui:example-tenant'
 
 const baseConfig = (overrides: Partial<App.Config> = {}): App.Config =>
   ({
+    exchangeJwtSecret: 's'.repeat(32),
+    exchangeStore: 'memory',
     signingService: 'http://signing.test',
     statusService: 'http://status.test',
     statusServiceToken: 'token',
@@ -56,6 +58,8 @@ describe('checkReadiness', () => {
     const readiness = await checkReadiness(baseConfig(), io())
     expect(readiness.ready).toBe(true)
     expect(readiness.dependencies.map((d) => d.name)).toEqual([
+      'exchange-jwt-secret',
+      'exchange-store',
       'signing-service',
       'status-service',
       'status-service-token',
@@ -67,6 +71,38 @@ describe('checkReadiness', () => {
     for (const dependency of readiness.dependencies) {
       expect(dependency.detail.length).toBeGreaterThan(0)
     }
+  })
+
+  test('each required setting is its own row, unready with the problem and no value', async () => {
+    const shortSecret = 'too-short-secret'
+    const readiness = await checkReadiness(
+      baseConfig({ exchangeJwtSecret: shortSecret, exchangeStore: 'redis' }),
+      io()
+    )
+    expect(readiness.ready).toBe(false)
+    const rows = byName(readiness)
+    expect(rows['exchange-jwt-secret']).toEqual({
+      name: 'exchange-jwt-secret',
+      status: 'unready',
+      detail: 'EXCHANGE_JWT_SECRET is 16 bytes; it must be at least 32 bytes.'
+    })
+    expect(rows['exchange-store']).toEqual({
+      name: 'exchange-store',
+      status: 'unready',
+      detail: 'EXCHANGE_STORE=redis needs REDIS_URI.'
+    })
+    expect(rows['signing-service'].status).toBe('ok')
+    expect(JSON.stringify(readiness)).not.toContain(shortSecret)
+  })
+
+  test('required settings that are set are ok, and say so without the value', async () => {
+    const rows = byName(await checkReadiness(baseConfig(), io()))
+    expect(rows['exchange-jwt-secret']).toEqual({
+      name: 'exchange-jwt-secret',
+      status: 'ok',
+      detail: 'EXCHANGE_JWT_SECRET is set.'
+    })
+    expect(rows['exchange-store'].status).toBe('ok')
   })
 
   test('an unreachable signing service is unready, and only that row fails', async () => {

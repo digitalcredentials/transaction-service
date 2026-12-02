@@ -1,5 +1,5 @@
 import { sign, verify } from 'hono/jwt'
-import { getConfig } from '../../config.js'
+import { getConfig, requireSetting } from '../../config.js'
 import {
   SCOPE_EXCHANGE_PARTICIPATE,
   tokenHasScope
@@ -9,17 +9,16 @@ import {
  * Read at call time, not module load, so the value is whatever config holds
  * when a token is minted or checked.
  *
- * ⚠️ Throws rather than inventing a secret. `server.ts` refuses to start
- * without one; this guards the paths that never go through `server.ts`.
+ * ⚠️ Throws a 503 naming `EXCHANGE_JWT_SECRET` rather than inventing a secret,
+ * when it is unset or shorter than HS256 needs. The service starts without
+ * it; only the requests that mint or check an exchange token fail, and they
+ * say which setting to fix.
  */
 const exchangeJwtSecret = (): string => {
-  const secret = getConfig().exchangeJwtSecret
-  if (!secret) {
-    throw new Error(
-      'EXCHANGE_JWT_SECRET is not set; exchange tokens cannot be signed or verified.'
-    )
-  }
-  return secret
+  const config = getConfig()
+  requireSetting('EXCHANGE_JWT_SECRET', config)
+  // requireSetting has thrown unless the secret is set and long enough.
+  return config.exchangeJwtSecret as string
 }
 
 export interface ExchangeTokenPayload {
@@ -48,7 +47,11 @@ export const verifyExchangeToken = async (
 ): Promise<ExchangeTokenPayload | null> => {
   const secret = exchangeJwtSecret()
   try {
-    const payload = (await verify(token, secret, 'HS256')) as unknown as ExchangeTokenPayload
+    const payload = (await verify(
+      token,
+      secret,
+      'HS256'
+    )) as unknown as ExchangeTokenPayload
     if (
       payload?.scope != null &&
       payload.scope !== '' &&

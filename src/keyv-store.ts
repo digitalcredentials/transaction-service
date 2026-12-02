@@ -8,6 +8,24 @@ import { KeyvFile } from 'keyv-file'
 import { EXCHANGE_STORE_KINDS, getConfig } from './config.js'
 
 /**
+ * The host (and port, if given) of a `REDIS_URI`, for logging.
+ *
+ * ⚠️ Never the whole value: a Redis URI may carry a user and password. A value
+ * with a scheme gives its URL host. A value without one is a bare host (the
+ * `redis` branch below adds `rediss://…:6379` itself); anything up to an `@` is
+ * dropped in case it holds credentials.
+ */
+export const redisHostForLog = (redisUri: string): string => {
+  try {
+    const { host } = new URL(redisUri)
+    if (host) return host
+  } catch {
+    // Not a URL: a bare host, handled below.
+  }
+  return redisUri.slice(redisUri.lastIndexOf('@') + 1)
+}
+
+/**
  * Create the exchange Keyv store on the configured backend.
  *
  * ⚠️ Never falls back to memory. A missing or unknown `EXCHANGE_STORE`, or a
@@ -45,7 +63,9 @@ export const createExchangeKeyvStore = <T>(namespace: string): Keyv<T> => {
         throw new Error('EXCHANGE_STORE=redis needs REDIS_URI.')
       }
       console.log(
-        `Using redis backend for Keyv (${namespace}): ${config.redisUri}`
+        `Using redis backend for Keyv (${namespace}): ${redisHostForLog(
+          config.redisUri
+        )}`
       )
       const hasPort = config.redisUri.includes('6379')
       return new Keyv<T>(

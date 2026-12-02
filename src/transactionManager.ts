@@ -3,10 +3,27 @@
  */
 import { HTTPException } from 'hono/http-exception'
 import Keyv from 'keyv'
+import { getConfig, requireSetting } from './config.js'
 import { createExchangeKeyvStore } from './keyv-store.js'
 import { journalExchangeEvent } from './journal/index.js'
 
-let keyv: Keyv<App.ExchangeDetailBase>
+let keyv: Keyv<App.ExchangeDetailBase> | undefined
+
+/**
+ * The exchange store, built on first use rather than at module load.
+ *
+ * Built lazily so that a missing or invalid `EXCHANGE_STORE` does not stop the
+ * service at import: the request that needs the store answers 503 naming the
+ * setting, and everything else keeps working. A failure is not cached, so the
+ * next request tries again.
+ */
+const store = (): Keyv<App.ExchangeDetailBase> => {
+  if (!keyv) {
+    requireSetting('EXCHANGE_STORE', getConfig())
+    keyv = createExchangeKeyvStore<App.ExchangeDetailBase>('exchange')
+  }
+  return keyv
+}
 
 /**
  * States from which an exchange does not continue. Journalled as `terminal`.
@@ -42,14 +59,12 @@ const journalIfTerminal = (exchange: App.ExchangeDetailBase): void => {
 }
 
 /**
- * Initializes the keyv store for exchange transaction data.
+ * Build the exchange store now instead of on first use. Throws the same 503 as
+ * first use would when `EXCHANGE_STORE` has a problem.
  */
 export const initializeTransactionManager = () => {
-  if (!keyv) {
-    keyv = createExchangeKeyvStore<App.ExchangeDetailBase>('exchange')
-  }
+  store()
 }
-initializeTransactionManager()
 
 /**
  * @throws {} Unknown exchangeID
@@ -59,7 +74,7 @@ export const getExchangeData = async (
   exchangeId: string,
   workflowId: string
 ) => {
-  const storedData = await keyv.get(exchangeId)
+  const storedData = await store().get(exchangeId)
   if (!storedData || storedData.workflowId !== workflowId) {
     throw new HTTPException(404, { message: 'Unknown exchangeId.' })
   }
@@ -71,7 +86,7 @@ export const getExchangeData = async (
  * Used by the interaction URL endpoint where the workflowId is not in the URL path.
  */
 export const getExchangeDataById = async (exchangeId: string) => {
-  const storedData = await keyv.get(exchangeId)
+  const storedData = await store().get(exchangeId)
   if (!storedData) {
     throw new HTTPException(404, { message: 'Unknown exchangeId.' })
   }
@@ -84,7 +99,7 @@ export const getExchangeDataById = async (exchangeId: string) => {
  */
 export const saveExchange = async (data: App.ExchangeDetailBase) => {
   const ttl = new Date(data.expires).getTime() - Date.now() + 1000
-  const success = await keyv.set(data.exchangeId, data, ttl)
+  const success = await store().set(data.exchangeId, data, ttl)
   if (!success) {
     throw new HTTPException(500, { message: 'Failed to save exchange.' })
   }
@@ -136,7 +151,7 @@ export const saveExchangeWithCAS = async (
   expectedAttemptId: string,
   update: (current: App.ExchangeDetailBase) => App.ExchangeDetailBase
 ): Promise<SaveExchangeWithCASResult> => {
-  const current = await keyv.get(exchangeId)
+  const current = await store().get(exchangeId)
   if (!current) {
     return { status: 'not-found' }
   }
@@ -148,7 +163,7 @@ export const saveExchangeWithCAS = async (
 
   const next = update(current)
   const ttl = new Date(next.expires).getTime() - Date.now() + 1000
-  const success = await keyv.set(exchangeId, next, ttl)
+  const success = await store().set(exchangeId, next, ttl)
   if (!success) {
     throw new HTTPException(500, { message: 'Failed to save exchange.' })
   }
@@ -171,9 +186,9 @@ const readVerifyTaskAttemptId = (
 }
 
 /**
- * This is meant for testing failures. It deletes the keyv store entirely.
+ * For tests: drop the exchange store entirely. The next use builds a new,
+ * empty one.
  */
 export const clearKeyv = () => {
-  // @ts-expect-error intentionally clearing for tests
   keyv = undefined
 }

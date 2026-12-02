@@ -3,6 +3,7 @@ import type {
   OidfEntityIdentityRegistry,
   VcRecognitionEntityIdentityRegistry
 } from '@digitalcredentials/verifier-core'
+import { HTTPException } from 'hono/http-exception'
 
 let CONFIG: App.Config
 
@@ -301,7 +302,7 @@ const parseConfig = (): App.Config => {
 
     /**
      * Which Keyv backend holds live exchanges: `memory`, `file` or `redis`,
-     * from `EXCHANGE_STORE`. Checked by {@link assertRequiredConfig}.
+     * from `EXCHANGE_STORE`. Checked by {@link findConfigProblems}.
      *
      * ⚠️ No default. An in-memory store is invisible to every other process, so
      * behind more than one replica (or across a restart) an exchange created
@@ -313,7 +314,7 @@ const parseConfig = (): App.Config => {
 
     /**
      * HS256 secret for exchange-participation tokens, from
-     * `EXCHANGE_JWT_SECRET`. Checked by {@link assertRequiredConfig}.
+     * `EXCHANGE_JWT_SECRET`. Checked by {@link findConfigProblems}.
      *
      * ⚠️ No default and no random fallback. A per-process random secret means
      * a token minted by one replica (or before a restart) fails verification
@@ -428,56 +429,102 @@ export const isExchangeStoreKind = (
 /** HS256 wants a key at least as long as its 256-bit output. */
 export const MIN_EXCHANGE_JWT_SECRET_BYTES = 32
 
+/** The settings without which an exchange cannot be created or joined. */
+export type RequiredSetting = 'EXCHANGE_JWT_SECRET' | 'EXCHANGE_STORE'
+
+export const REQUIRED_SETTINGS: readonly RequiredSetting[] = [
+  'EXCHANGE_JWT_SECRET',
+  'EXCHANGE_STORE'
+]
+
+/** One thing wrong with a required setting, in words a deployer can act on. */
+export interface ConfigProblem {
+  setting: RequiredSetting
+  message: string
+}
+
 /**
- * Refuse to start on a configuration that would otherwise fall back silently.
+ * Every problem with the required settings — the ones that used to have a
+ * fallback that failed silently across replicas: a random token secret per
+ * process, and an in-memory store.
+ *
+ * Reports and never throws. A missing or invalid setting does not stop the
+ * service: `server.ts` logs these once at start, the code that needs a setting
+ * answers 503 through {@link requireSetting}, and `/health/ready` reports each
+ * one. It is still fail-closed — nothing falls back to a random secret or an
+ * in-memory store, so nothing is served normally without the setting.
  *
  * Kept out of {@link getConfig} so that code which only reads config (tests,
- * the CLI) does not need a full deployment configuration; `server.ts` calls it
- * before anything is served.
+ * the CLI) does not need a full deployment configuration.
  *
- * Throws one Error listing every problem, so a deployer fixes them in one pass
- * rather than one restart per missing variable.
+ * Messages name the setting and what to set it to, and never echo a secret.
  */
-export const assertRequiredConfig = (
-  config: App.Config = getConfig()
-): void => {
-  const problems: string[] = []
+export const findConfigProblems = (config: App.Config): ConfigProblem[] => {
+  const problems: ConfigProblem[] = []
+  const secretProblem = (message: string) =>
+    problems.push({ setting: 'EXCHANGE_JWT_SECRET', message })
+  const storeProblem = (message: string) =>
+    problems.push({ setting: 'EXCHANGE_STORE', message })
 
   if (!config.exchangeJwtSecret) {
-    problems.push(
+    secretProblem(
       `EXCHANGE_JWT_SECRET is not set. Set it to a random secret of at least ` +
         `${MIN_EXCHANGE_JWT_SECRET_BYTES} bytes, the same on every replica.`
     )
   } else {
     const bytes = Buffer.byteLength(config.exchangeJwtSecret, 'utf8')
     if (bytes < MIN_EXCHANGE_JWT_SECRET_BYTES) {
-      problems.push(
+      secretProblem(
         `EXCHANGE_JWT_SECRET is ${bytes} bytes; it must be at least ` +
           `${MIN_EXCHANGE_JWT_SECRET_BYTES} bytes.`
       )
     }
   }
 
+  // Problems with PERSIST_TO_FILE and REDIS_URI belong to EXCHANGE_STORE: they
+  // matter only because of the store it chose, and the store is what fails.
   const accepted = EXCHANGE_STORE_KINDS.join(', ')
   if (!config.exchangeStore) {
-    problems.push(`EXCHANGE_STORE is not set. Accepted values: ${accepted}.`)
+    storeProblem(`EXCHANGE_STORE is not set. Accepted values: ${accepted}.`)
   } else if (!isExchangeStoreKind(config.exchangeStore)) {
-    problems.push(
+    storeProblem(
       `EXCHANGE_STORE is ${JSON.stringify(config.exchangeStore)}. ` +
         `Accepted values: ${accepted}.`
     )
   } else if (config.exchangeStore === 'file' && !config.keyvFilePath) {
-    problems.push(
+    storeProblem(
       `EXCHANGE_STORE=file needs PERSIST_TO_FILE (the path of the store file).`
     )
   } else if (config.exchangeStore === 'redis' && !config.redisUri) {
-    problems.push(`EXCHANGE_STORE=redis needs REDIS_URI.`)
+    storeProblem(`EXCHANGE_STORE=redis needs REDIS_URI.`)
   }
 
-  if (problems.length > 0) {
-    throw new Error(
-      `Refusing to start: invalid configuration.\n- ${problems.join('\n- ')}`
-    )
+  return problems
+}
+
+/**
+ * Throw a 503 naming `setting` if it has a problem; return quietly otherwise.
+ *
+ * Called by the code that needs the setting, when it needs it, so a
+ * misconfigured deployment still starts and answers everything else, and the
+ * request that cannot be served says which setting to fix instead of failing
+ * with a 500 somewhere downstream. `handleErrors` in `hono.ts` turns the
+ * `HTTPException` into `{ code: 503, message }`.
+ *
+ * `config` is required rather than defaulting to `getConfig()`: callers pass
+ * the config they read, which is also the one tests override.
+ */
+export const requireSetting = (
+  setting: RequiredSetting,
+  config: App.Config
+): void => {
+  const messages = findConfigProblems(config)
+    .filter((problem) => problem.setting === setting)
+    .map((problem) => problem.message)
+  if (messages.length > 0) {
+    throw new HTTPException(503, {
+      message: `This service is not fully configured. ${messages.join(' ')}`
+    })
   }
 }
 

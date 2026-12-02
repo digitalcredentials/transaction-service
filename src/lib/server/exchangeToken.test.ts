@@ -1,3 +1,4 @@
+import { HTTPException } from 'hono/http-exception'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as config from '../../config.js'
 import { signExchangeToken, verifyExchangeToken } from './exchangeToken.js'
@@ -42,7 +43,7 @@ describe('exchange tokens', () => {
     expect(await verifyExchangeToken(token)).toBeNull()
   })
 
-  it('refuse to sign without a secret', async () => {
+  it('refuse to sign without a secret, with a 503 naming it', async () => {
     useSecret(undefined)
     await expect(
       signExchangeToken({
@@ -50,13 +51,36 @@ describe('exchange tokens', () => {
         workflowId: 'didAuth',
         expiresAt: expiresAt()
       })
-    ).rejects.toThrow('EXCHANGE_JWT_SECRET is not set')
+    ).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining('EXCHANGE_JWT_SECRET is not set')
+    })
   })
 
-  it('refuse to verify without a secret', async () => {
+  it('refuse to verify without a secret, with a 503 naming it', async () => {
     useSecret(undefined)
-    await expect(verifyExchangeToken('a.b.c')).rejects.toThrow(
-      'EXCHANGE_JWT_SECRET is not set'
-    )
+    await expect(verifyExchangeToken('a.b.c')).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining('EXCHANGE_JWT_SECRET is not set')
+    })
+  })
+
+  it('refuse a 31-byte secret, with a 503 naming it', async () => {
+    useSecret('a'.repeat(31))
+    const signing = signExchangeToken({
+      exchangeId: 'ex-1',
+      workflowId: 'didAuth',
+      expiresAt: expiresAt()
+    })
+    await expect(signing).rejects.toBeInstanceOf(HTTPException)
+    await expect(signing).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining(
+        'EXCHANGE_JWT_SECRET is 31 bytes; it must be at least 32 bytes.'
+      )
+    })
+    await expect(verifyExchangeToken('a.b.c')).rejects.toMatchObject({
+      status: 503
+    })
   })
 })
