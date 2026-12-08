@@ -1,25 +1,137 @@
-name: Node.js CI
+# With no repository variables set, this workflow only builds and runs the
+# tests with coverage. Repository variables and secrets switch on the rest:
+#
+#   COVERALLS_UPLOAD        (variable) 'true' uploads coverage to Coveralls
+#   DOCKER_IMAGES           (variable) newline-separated image names; set ->
+#                           build and push the image on pushes to main
+#   DOCKER_REGISTRY         (variable) registry to log in to; empty -> Docker Hub
+#   DOCKER_USERNAME         (variable) registry login user
+#   DOCKER_PASSWORD         (secret)   registry login password or token
+#   BUMP_DISPATCH_REPO      (variable) owner/repo to dispatch to after a
+#                           publish; set -> the bump job runs
+#   BUMP_DISPATCH_WORKFLOW  (variable) workflow file in that repo
+#   BUMP_DISPATCH_REF       (variable) ref to run it on; default main
+#   BUMP_APP_ID             (variable) GitHub App id for the dispatch token
+#   BUMP_APP_PRIVATE_KEY    (secret)   that App's private key
+name: CI
 
-on: [push]
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
-  test-node:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      matrix:
-        node-version: [20.x]
     steps:
       - uses: actions/checkout@v4
-      - name: Use Node.js ${{ matrix.node-version }}
+      - name: Use Node.js 24.x
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
-      - run: npm install
-      - name: Run test with Node.js ${{ matrix.node-version }}
-        run: npm run coveralls
-      - name: Coveralls GitHub Action
+          node-version: 24.x
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Test with coverage
+        run: pnpm coverage
+      - name: Upload coverage to Coveralls
+        if: vars.COVERALLS_UPLOAD == 'true'
         uses: coverallsapp/github-action@v2
         with:
           github-token: ${{ github.token }}
-  
+          file: coverage/lcov.info
+
+  docker-publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DOCKER_IMAGES != ''
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build-push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to the registry
+        uses: docker/login-action@v3
+        with:
+          # Empty means Docker Hub.
+          registry: ${{ vars.DOCKER_REGISTRY }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract version from package.json
+        id: version
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ vars.DOCKER_IMAGES }}
+          tags: |
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=${{ steps.version.outputs.short_sha }}
+            type=raw,value=latest
+
+      - name: Build and push Docker image
+        id: build-push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  bump-dispatch:
+    # Skipped whenever docker-publish is skipped, because of `needs`.
+    needs: docker-publish
+    if: vars.BUMP_DISPATCH_REPO != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Split dispatch repository into owner and name
+        id: target
+        env:
+          DISPATCH_REPO: ${{ vars.BUMP_DISPATCH_REPO }}
+        run: |
+          echo "owner=${DISPATCH_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "repo=${DISPATCH_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate GitHub App token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.repo }}
+
+      - name: Dispatch image ref bump
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          DISPATCH_REPO: ${{ vars.BUMP_DISPATCH_REPO }}
+          DISPATCH_WORKFLOW: ${{ vars.BUMP_DISPATCH_WORKFLOW }}
+          DISPATCH_REF: ${{ vars.BUMP_DISPATCH_REF || 'main' }}
+          IMAGE_DIGEST: ${{ needs.docker-publish.outputs.digest }}
+        run: |
+          gh workflow run "$DISPATCH_WORKFLOW" \
+            --repo "$DISPATCH_REPO" --ref "$DISPATCH_REF" \
+            -f service=transaction-service \
+            -f image_ref="@$IMAGE_DIGEST"
